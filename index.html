@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MNIST Digit Recognizer</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #121212; color: #f5f5f5; display: flex; justify-content: center; padding: 30px; margin: 0; }
+    .container { display: flex; gap: 32px; flex-wrap: wrap; max-width: 760px; background: #1e1e1e; padding: 24px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+    .canvas-section { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    canvas { background: #000000; border: 2px solid #444; border-radius: 8px; cursor: crosshair; touch-action: none; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    button { padding: 8px 14px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; background: #333; color: #fff; transition: 0.15s; }
+    button:hover { background: #444; }
+    button.active { background: #2563eb; }
+    button.danger { background: #dc2626; }
+    .slider-row { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #bbb; }
+    .result-section { flex: 1; min-width: 240px; display: flex; flex-direction: column; justify-content: space-between; }
+    .prediction-box { background: #262626; padding: 16px; border-radius: 8px; text-align: center; margin-bottom: 16px; }
+    .big-digit { font-size: 64px; font-weight: 800; color: #3b82f6; line-height: 1; }
+    .conf-text { font-size: 14px; color: #aaa; margin-top: 6px; }
+    .bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+    .bar-bg { flex: 1; height: 10px; background: #2c2c2c; border-radius: 5px; overflow: hidden; }
+    .bar-fill { height: 100%; background: #3b82f6; width: 0%; transition: width 0.2s ease; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Left: Canvas & Editing Controls -->
+    <div class="canvas-section">
+      <canvas id="board" width="280" height="280"></canvas>
+
+      <div class="controls">
+        <button id="btn-draw" class="active" onclick="setMode('draw')">✏️ Draw</button>
+        <button id="btn-erase" onclick="setMode('erase')">🧽 Erase</button>
+        <button onclick="undoStroke()">↩️ Undo</button>
+        <button class="danger" onclick="clearCanvas()">🗑️ Clear / New</button>
+      </div>
+
+      <div class="slider-row">
+        <label for="brush-size">Brush Size:</label>
+        <input type="range" id="brush-size" min="8" max="32" value="18" />
+      </div>
+    </div>
+
+    <!-- Right: Live Model Output -->
+    <div class="result-section">
+      <div class="prediction-box">
+        <div style="font-size: 13px; color: #888; text-transform: uppercase;">Model Prediction</div>
+        <div id="pred-digit" class="big-digit">-</div>
+        <div id="pred-conf" class="conf-text">Draw a digit (0–9) to predict</div>
+      </div>
+
+      <div id="prob-bars"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const brushSlider = document.getElementById("brush-size");
+
+    let isDrawing = false;
+    let mode = "draw";
+    let history = [];
+
+    // Initialize black background
+    function fillBlack() {
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    fillBlack();
+    saveState();
+
+    // Build 0-9 probability bars
+    const probContainer = document.getElementById("prob-bars");
+    for (let i = 0; i < 10; i++) {
+      probContainer.innerHTML += `
+        <div class="bar-row">
+          <span style="width: 14px;">${i}</span>
+          <div class="bar-bg"><div id="bar-${i}" class="bar-fill"></div></div>
+          <span id="pct-${i}" style="width: 42px; text-align: right;">0.0%</span>
+        </div>`;
+    }
+
+    function setMode(newMode) {
+      mode = newMode;
+      document.getElementById("btn-draw").classList.toggle("active", mode === "draw");
+      document.getElementById("btn-erase").classList.toggle("active", mode === "erase");
+    }
+
+    function saveState() {
+      history.push(canvas.toDataURL());
+      if (history.length > 20) history.shift();
+    }
+
+    function undoStroke() {
+      if (history.length <= 1) return;
+      history.pop();
+      const img = new Image();
+      img.src = history[history.length - 1];
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0);
+        predict();
+      };
+    }
+
+    function clearCanvas() {
+      fillBlack();
+      history = [];
+      saveState();
+      document.getElementById("pred-digit").textContent = "-";
+      document.getElementById("pred-conf").textContent = "Draw a digit (0–9) to predict";
+      for (let i = 0; i < 10; i++) {
+        document.getElementById(`bar-${i}`).style.width = "0%";
+        document.getElementById(`pct-${i}`).textContent = "0.0%";
+      }
+    }
+
+    function getCoords(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    function startDraw(e) {
+      isDrawing = true;
+      const { x, y } = getCoords(e);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+    }
+
+    function draw(e) {
+      if (!isDrawing) return;
+      e.preventDefault();
+      const { x, y } = getCoords(e);
+      ctx.lineWidth = brushSlider.value;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = mode === "draw" ? "#ffffff" : "#000000";
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+
+    // Trigger prediction immediately when user stops drawing/erasing
+    function stopDraw() {
+      if (!isDrawing) return;
+      isDrawing = false;
+      ctx.closePath();
+      saveState();
+      predict();
+    }
+
+    async function predict() {
+      const imageData = canvas.toDataURL("image/png");
+      const response = await fetch("/predict", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image_data: imageData })
+      });
+      const result = await response.json();
+
+      document.getElementById("pred-digit").textContent = result.digit;
+      document.getElementById("pred-conf").textContent = `Confidence: ${result.confidence}%`;
+
+      result.all_probs.forEach((pct, idx) => {
+        document.getElementById(`bar-${idx}`).style.width = `${pct}%`;
+        document.getElementById(`pct-${idx}`).textContent = `${pct}%`;
+      });
+    }
+
+    // Mouse & Touch Events
+    canvas.addEventListener("mousedown", startDraw);
+    canvas.addEventListener("mousemove", draw);
+    window.addEventListener("mouseup", stopDraw);
+
+    canvas.addEventListener("touchstart", startDraw);
+    canvas.addEventListener("touchmove", draw);
+    window.addEventListener("touchend", stopDraw);
+  </script>
+</body>
+</html>

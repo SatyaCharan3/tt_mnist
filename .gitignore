@@ -1,0 +1,13 @@
+# python byte code files directory
+__pycache__
+
+# model weights
+*safetensors
+
+# compiled data
+data/
+
+# model
+mnist_production.safetensors
+
+# ---------------------------------------------------------------

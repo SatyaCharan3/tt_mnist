@@ -1,0 +1,7 @@
+torch
+keras
+safetensors
+
+fastapi
+uvicorn 
+pillow
