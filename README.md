@@ -1,7 +1,7 @@
 
 # ThorMIST
 
-**PyTorch Trained 0-9 digit model it can recoginze number range 0-9.**
+**PyTorch Trained 0-9 digit model. it can recoginze number range 0-9.**
 
 -----------------------------------------
 -----------------------------------------
